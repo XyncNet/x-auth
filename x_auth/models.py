@@ -214,13 +214,15 @@ class Session(TortModel):
     api_id: int
     dc: ForeignKeyRelation[Dc] = ForeignKeyField("models.Dc", "sessions", on_update=CASCADE, db_default=2)
     dc_id: int
-    test_mode = BooleanField(db_default=False)
+    # default дублирует db_default не зря: при явном pk tortoise вставляет строку целиком и шлёт по
+    # таким колонкам NULL вместо того, что б их опустить и дать сработать дефолту базы
+    test_mode = BooleanField(db_default=False, default=False)
     auth_key = BinaryField(null=True)
-    date = IntField(db_default=0)  # todo: refact to datetime?
+    date = IntField(db_default=0, default=0)  # todo: refact to datetime?
     user: OneToOneNullableRelation[Username] = OneToOneField("models.Username", "session", on_update=CASCADE, null=True)
     user_id: int
     is_bot = CharField(42, null=True)
-    state: dict = JSONField(db_default={})
+    state: dict = JSONField(db_default={}, default=dict)
     proxy: ForeignKeyNullableRelation[Proxy] = ForeignKeyField("models.Proxy", "sessions", on_update=CASCADE, null=True)
 
     peers: BackwardFKRelation["Peer"]
