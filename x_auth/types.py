@@ -14,17 +14,15 @@ class AuthUser(Struct):
     role: Role
 
 
-class Proxy(Struct):
+class Proxy(Struct, rename={"host": "proxy_address", "updated_at": "last_verification"}):
     id: str
     username: str
     password: str
-    proxy_address: str
+    host: str
     port: int
     valid: bool
-    last_verification: datetime
+    updated_at: datetime
     country_code: str
-    city_name: str
-    created_at: datetime
 
 
 class Replacement(Struct):

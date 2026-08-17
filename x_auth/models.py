@@ -4,6 +4,7 @@ from aiogram.utils.web_app import WebAppUser
 from aiohttp import ClientSession
 from litestar.exceptions import NotFoundException
 from msgspec import convert
+from msgspec.structs import asdict
 from pyrogram.enums.client_platform import ClientPlatform
 from pyrogram.types import User as PyroUser
 from aiogram.types import User as AioUser
@@ -118,21 +119,6 @@ class Proxy(Model, TsTrait):
         unique_together = (("host", "port"),)
 
     @staticmethod
-    async def load(wst: str):
-        async with ClientSession("https://proxy.webshare.io/api/v2/") as s:
-            resp = await s.post("download_token/proxy_list/", headers={"Authorization": f"Token {wst}"})
-            dtok = (await resp.json())["key"]
-            resp = await s.get(f"proxy/list/download/{dtok}/-/any/username/direct/-/")
-            res = (await resp.text()).split("\r\n")
-            proxies = [
-                Proxy(host=p[0], port=p[1], username=p[2], password=p[3], success=True)
-                for r in res
-                if r and (p := r.split(":"))
-            ]
-            await Proxy.bulk_create(proxies, 10, False, ["username", "password", "success"], ["host", "port"])
-            return proxies
-
-    @staticmethod
     async def get_list(wst: str) -> list[types.Proxy]:
         async with ClientSession("https://proxy.webshare.io/api/v2/") as s:
             resp = await s.get("proxy/list/?mode=direct", headers={"Authorization": f"Token {wst}"})
@@ -146,19 +132,16 @@ class Proxy(Model, TsTrait):
         ccl = cls._meta.fields_map["country"].related_model
         cmap = dict(await ccl.filter(short__in=[p.country_code for p in prxs]).values_list("short", "id"))
         for r in prxs:
-            df = dict(
-                username=r.username,
-                password=r.password,
-                valid=r.valid,
-                country_id=cmap[r.country_code],
-                updated_at=r.last_verification,
-            )
-            if prx := await cls.get_or_none(host=r.proxy_address, port=r.port):
-                await prx.update_from_dict({**df, "id": r.id}).save()
-            elif prx := await cls.get_or_none(id=r.id):
-                await prx.update_from_dict({**df, "host": r.proxy_address, "port": r.port}).save()
+            df = asdict(r)  # имена полей структуры уже совпадают с колонками модели
+            pk, host, port = df.pop("id"), df.pop("host"), df.pop("port")
+            df["country_id"] = cmap[df.pop("country_code")]
+            # у webshare независимо меняются и id, и пара (host, port) - ищем по обоим уникальным ключам
+            if prx := await cls.get_or_none(host=host, port=port):
+                await prx.update_from_dict({**df, "id": pk}).save()
+            elif prx := await cls.get_or_none(id=pk):
+                await prx.update_from_dict({**df, "host": host, "port": port}).save()
             else:
-                await cls.create(**df, host=r.proxy_address, port=r.port, id=r.id)
+                await cls.create(**df, id=pk, host=host, port=port)
 
     @staticmethod
     async def get_replaced(wst: str):
