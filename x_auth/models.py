@@ -27,6 +27,7 @@ from tortoise.fields import (
     CASCADE,
     Now,
 )
+from tortoise.exceptions import IntegrityError
 from tortoise.fields.data import CharEnumFieldInstance
 
 from x_auth import types
@@ -102,6 +103,28 @@ class Country(Model):
     name: str | None = CharField(63, unique=True, null=True)
 
     proxies: BackwardFKRelation["Proxy"]
+
+    @classmethod
+    async def get_or_create_by_shortcode(cls, code: str, tries: int = 5) -> "Country":
+        """Страна по ISO-коду с сайта; незнакомую заводим, как и город: справочник ведёт сайт.
+
+        Сайт кладёт в карточку код и молчит о названии, поэтому имя ставим тем же кодом. Id
+        считаем сами: у country он uint1 и без sequence.
+
+        Оттого и цикл, а не одна попытка: номер мы берём чтением, и пока считали, соседняя ветка
+        успевает занять и его, и сам код — карточки пачки заводят страны разом. Конфликт значит
+        «кто-то уже завёл», и после него всё начинается сначала: либо найдётся чужая строка, либо
+        возьмётся следующий свободный номер.
+        """
+        while True:
+            if row := await cls.get_or_none(short=code):
+                return row
+            last = await cls.all().order_by("-id").first()
+            try:
+                return await cls.create(id=(last.id if last else 0) + 1, short=code, name=code)
+            except IntegrityError:
+                if (tries := tries - 1) <= 0:
+                    raise
 
 
 class Proxy(Model, TsTrait):
