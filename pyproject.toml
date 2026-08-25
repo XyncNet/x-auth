@@ -26,6 +26,7 @@ dev = [
     "python-dotenv",
     "pytest",
     "pytest-asyncio",
+    "setuptools-scm>=8",
     "twine"
 ]
 
