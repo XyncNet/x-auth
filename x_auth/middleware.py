@@ -32,15 +32,7 @@ class Tok(Token):
             logging.warning("JWToken expired")
             options["verify_exp"] = False
             payload = super().decode_payload(encoded_token, secret, algorithms, issuer, audience, options)
-            payload.update(
-                {
-                    "exp": (now := int(datetime.now(timezone.utc).timestamp())) + (payload["exp"] - payload["iat"]),
-                    "iat": now,
-                }
-            )
-            tok = convert(payload, cls, strict=False)
-            encoded_token = tok.encode(secret, algorithms[0])
-            raise ExpiredSignature(int(payload["sub"]), encoded_token, secret, e)
+            raise ExpiredSignature(payload) from e  # подпись проверена, просрочен только exp
 
 
 class JWTAuthMiddleware(JWTCookieAuthenticationMiddleware):
@@ -48,17 +40,13 @@ class JWTAuthMiddleware(JWTCookieAuthenticationMiddleware):
         try:
             await super().__call__(scope, receive, send)
         except ExpiredSignature as e:
-            uid, uet, secret, _e = e.args  # uid, updated encoded token
-            blocked, role = await scope["app"].state.get("user_model").permissions(uid)
-            if blocked:
-                logging.error(f"User#{uid} can't refresh. Blocked!")
-                raise _e
-            payload = Tok.decode_payload(uet, secret, ["HS256"])
-            if role.value != payload["extras"]["role"]:
-                # update user role in jwtoken
-                payload["extras"]["role"] = role.value
-                tok = convert(payload, Tok, strict=False)
-                uet = tok.encode(secret, "HS256")
+            (payload,) = e.args
+            # продлеваем всем, extras — свежие из БД; что делать с blocked (бот не пишет в ЛС), решает приложение
+            blocked, role = await scope["app"].state.get("user_model").permissions(int(payload["sub"]))
+            now = int(datetime.now(timezone.utc).timestamp())
+            payload.update(exp=now + payload["exp"] - payload["iat"], iat=now)
+            payload["extras"].update(role=role.value, blocked=blocked)
+            uet = convert(payload, Tok, strict=False).encode(self.token_secret, self.algorithm)
 
             async def send_wrapper(msg: Message) -> None:
                 if msg["type"] == "http.response.start":
