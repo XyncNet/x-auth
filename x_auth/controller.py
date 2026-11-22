@@ -41,6 +41,8 @@ class Auth:
             token_secret=bot.token,
             token_cls=Tok,
             domain=domain,
+            samesite="none",  # TMA в iframe web.telegram.org — кука third-party; Lax там не шлётся (как и в refresh)
+            secure=True,
             # endpoints excluded from authentication: (login and openAPI docs)
             exclude=["/schema", "/auth", "/public"] + (exc_paths or []),
         )
