@@ -27,6 +27,7 @@ twine upload dist/*
 2. **Endpoints**: `/auth/tma` (Mini App initData) and `/auth/twa` (Login Widget) - both validate Telegram signatures and issue JWT tokens
 3. **Token handling**: Custom `Tok` class in `middleware.py` extends `Token` to catch `ExpiredSignatureError` and re-encode with fresh timestamps
 4. **Auto-refresh**: `JWTAuthMiddleware` intercepts expired tokens (signature still verified), refreshes `role`/`blocked` from `User.permissions()` and sets new cookie. the refresh is never refused — gating on `blocked` is up to the app (e.g. a guard)
+5. **Cookie TTL**: the `token` cookie outlives the JWT by `COOKIE_GRACE` (5 min) — on login (`Auth.login`, use it for any custom login endpoint) and on refresh — so an expired token still reaches the middleware (e.g. api restart) instead of vanishing with the cookie
 
 ### Key Components
 

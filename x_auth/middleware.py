@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Sequence, Any
 
 from jwt import ExpiredSignatureError
@@ -13,6 +13,10 @@ from litestar.security.jwt.token import JWTDecodeOptions
 from msgspec import convert
 
 from x_auth.exceptions import ExpiredSignature
+
+# кука живёт на столько дольше токена: просроченный токен ещё доходит до сервера и продлевается здесь сам
+# (простой api на деплое и т.п.), а не теряется вместе с кукой
+COOKIE_GRACE = timedelta(minutes=5)
 
 
 class Tok(Token):
@@ -44,14 +48,18 @@ class JWTAuthMiddleware(JWTCookieAuthenticationMiddleware):
             # продлеваем всем, extras — свежие из БД; что делать с blocked (бот не пишет в ЛС), решает приложение
             blocked, role = await scope["app"].state.get("user_model").permissions(int(payload["sub"]))
             now = int(datetime.now(timezone.utc).timestamp())
-            payload.update(exp=now + payload["exp"] - payload["iat"], iat=now)
+            ttl = payload["exp"] - payload["iat"]
+            payload.update(exp=now + ttl, iat=now)
             payload["extras"].update(role=role.value, blocked=blocked)
             uet = convert(payload, Tok, strict=False).encode(self.token_secret, self.algorithm)
+            max_age = ttl + int(COOKIE_GRACE.total_seconds())
 
             async def send_wrapper(msg: Message) -> None:
                 if msg["type"] == "http.response.start":
                     headers = MutableScopeHeaders.from_message(msg)
-                    headers["Set-Cookie"] = f"token=Bearer {uet}; Domain=.xync.net; Path=/; SameSite=none; Secure"
+                    headers["Set-Cookie"] = (
+                        f"token=Bearer {uet}; Max-Age={max_age}; Domain=.xync.net; Path=/; SameSite=none; Secure"
+                    )
                 await send(msg)
 
             # todo: refact dirty header update

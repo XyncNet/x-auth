@@ -12,7 +12,7 @@ from litestar.connection import ASGIConnection
 from litestar.exceptions import NotAuthorizedException
 from litestar.security.jwt import JWTCookieAuth
 
-from x_auth.middleware import JWTAuthMiddleware, Tok
+from x_auth.middleware import COOKIE_GRACE, JWTAuthMiddleware, Tok
 from x_auth.models import User
 from x_auth.types import AuthUser, TgUser, XyncUser
 
@@ -60,7 +60,7 @@ class Auth:
             else:
                 db_user.blocked = not user.allows_write_to_pm
             await db_user.save()
-            res = self.jwt.login(
+            res = self.login(
                 identifier=str(db_user.id),
                 token_extras={"role": db_user.role, "blocked": db_user.blocked},
                 response_body=XyncUser.model_validate(
@@ -74,7 +74,6 @@ class Auth:
                 ),
             )
             logging.warning({db_user.id: res.cookies[0]})
-            res.cookies[0].httponly = False
             return res
 
         # login for api endpoint
@@ -96,6 +95,15 @@ class Auth:
 
         self.tma_handler = tma
         self.twa_handler = twa
+
+    def login(self, identifier: str, token_extras: dict, response_body: XyncUser) -> Response[XyncUser]:
+        """JWT + кука token: читается из JS, живёт на COOKIE_GRACE дольше токена (срок — default_token_expiration,
+        приложение может его сменить) — просроченный, но присланный токен продлит middleware."""
+        res = self.jwt.login(identifier=identifier, token_extras=token_extras, response_body=response_body)
+        cookie = res.cookies[0]
+        cookie.httponly = False
+        cookie.max_age = int((self.jwt.default_token_expiration + COOKIE_GRACE).total_seconds())
+        return res
 
     def on_app_init(self, app_config: AppConfig) -> AppConfig:
         # JWTAuthMiddleware's silent-refresh path looks the user model up from app state
