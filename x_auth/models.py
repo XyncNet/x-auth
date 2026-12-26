@@ -135,6 +135,9 @@ class ProxyUser(Model):
 
     proxies: BackwardFKRelation["Proxy"]
 
+    class Meta:
+        table = "proxy_user"
+
 
 class Proxy(Model, TsTrait):
     id: int = CharField(63, primary_key=True)
