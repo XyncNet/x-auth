@@ -143,11 +143,14 @@ class Proxy(Model, TsTrait):
 
     @staticmethod
     async def get_list(wst: str) -> list[types.Proxy]:
-        async with ClientSession("https://proxy.webshare.io/api/v2/") as s:
-            resp = await s.get("proxy/list/?mode=direct", headers={"Authorization": f"Token {wst}"})
-            lst = (await resp.json())["results"]
-            proxies = [convert(p, types.Proxy) for p in lst]
-            return proxies
+        # постранично: без page_size webshare отдаёт лишь первые 25
+        url, lst = "https://proxy.webshare.io/api/v2/proxy/list/?mode=direct&page_size=100", []
+        async with ClientSession(headers={"Authorization": f"Token {wst}"}, raise_for_status=True) as s:
+            while url:
+                page = await (await s.get(url)).json()
+                lst += page["results"]
+                url = page["next"]
+        return [convert(p, types.Proxy) for p in lst]
 
     @classmethod
     async def load_list(cls, wst: str):
