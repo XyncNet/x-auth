@@ -1,10 +1,7 @@
 from datetime import datetime
 
 from aiogram.utils.web_app import WebAppUser
-from aiohttp import ClientSession
 from litestar.exceptions import NotFoundException
-from msgspec import convert
-from msgspec.structs import asdict
 from pyrogram.enums.client_platform import ClientPlatform
 from pyrogram.types import User as PyroUser
 from aiogram.types import User as AioUser
@@ -29,8 +26,9 @@ from tortoise.fields import (
 )
 from tortoise.exceptions import IntegrityError
 from tortoise.fields.data import CharEnumFieldInstance
+from webshare import AsyncWebshare
+from webshare.types import Proxy as WsProxy
 
-from x_auth import types
 from x_model.field import DatetimeSecField, UInt8Field, UInt1Field, UInt2Field, UInt4Field
 from x_model.models import Model, TsTrait
 from tortoise import Model as TortModel
@@ -127,12 +125,23 @@ class Country(Model):
                     raise
 
 
+class ProxyUser(Model):
+    """Логин прокси webshare: основного аккаунта (subuser — None) или его суб-юзера (subuser — id суб-юзера)."""
+
+    id: int = IntField(True)
+    username: str = CharField(63, unique=True)
+    password: str = CharField(63)
+    subuser: int | None = UInt4Field(null=True)
+
+    proxies: BackwardFKRelation["Proxy"]
+
+
 class Proxy(Model, TsTrait):
     id: int = CharField(63, primary_key=True)
     host: str = CharField(63)
     port: str = UInt2Field()
-    username: str = CharField(63, null=True)
-    password: str = CharField(63, null=True)
+    proxy_user: ForeignKeyRelation[ProxyUser] = ForeignKeyField("models.ProxyUser", "proxies", on_update=CASCADE)
+    proxy_user_id: int
     valid: bool = BooleanField(null=True)
     country: ForeignKeyRelation[Country] = ForeignKeyField(
         "models.Country", "proxies", on_update=CASCADE, null=True
@@ -142,47 +151,45 @@ class Proxy(Model, TsTrait):
         unique_together = (("host", "port"),)
 
     @staticmethod
-    async def get_list(wst: str) -> list[types.Proxy]:
-        # постранично: без page_size webshare отдаёт лишь первые 25
-        url, lst = "https://proxy.webshare.io/api/v2/proxy/list/?mode=direct&page_size=100", []
-        async with ClientSession(headers={"Authorization": f"Token {wst}"}, raise_for_status=True) as s:
-            while url:
-                page = await (await s.get(url)).json()
-                lst += page["results"]
-                url = page["next"]
-        return [convert(p, types.Proxy) for p in lst]
+    async def get_list(wst: str) -> list[WsProxy]:
+        async with AsyncWebshare(api_key=wst) as ws:
+            return [p async for p in await ws.proxies.list(mode="direct", page_size=100)]
 
     @classmethod
     async def load_list(cls, wst: str):
         prxs = await cls.get_list(wst)
         ccl = cls._meta.fields_map["country"].related_model
         cmap = dict(await ccl.filter(short__in=[p.country_code for p in prxs]).values_list("short", "id"))
+        pus: dict[str, int] = {}  # логин -> proxy_user.id
         for r in prxs:
-            df = asdict(r)  # имена полей структуры уже совпадают с колонками модели
-            pk, host, port = df.pop("id"), df.pop("host"), df.pop("port")
-            df["country_id"] = cmap[df.pop("country_code")]
+            if r.username not in pus:
+                pu, _ = await ProxyUser.update_or_create({"password": r.password}, username=r.username)
+                pus[r.username] = pu.id
+            df = {"valid": r.valid, "country_id": cmap[r.country_code], "proxy_user_id": pus[r.username]}
+            host, port = r.proxy_address, r.port
             # у webshare независимо меняются и id, и пара (host, port) - ищем по обоим уникальным ключам
             if prx := await cls.get_or_none(host=host, port=port):
-                await prx.update_from_dict({**df, "id": pk}).save()
-            elif prx := await cls.get_or_none(id=pk):
+                await prx.update_from_dict({**df, "id": r.id}).save()
+            elif prx := await cls.get_or_none(id=r.id):
                 await prx.update_from_dict({**df, "host": host, "port": port}).save()
             else:
-                await cls.create(**df, id=pk, host=host, port=port)
+                await cls.create(**df, id=r.id, host=host, port=port)
 
     @staticmethod
-    async def get_replaced(wst: str):
-        async with ClientSession("https://proxy.webshare.io/api/v2/") as s:
-            resp = await s.get("proxy/list/replaced/", headers={"Authorization": f"Token {wst}"})
-            lst = (await resp.json())["results"]
-            reps = [convert(r, types.Replacement) for r in lst]
-            return reps
-
-    def dict(self):
-        return dict(scheme="socks5", hostname=self.host, port=self.port, username=self.username, password=self.password)
+    async def traffic_left(wst: str) -> float:
+        """Остаток трафика аккаунта webshare в текущем месяце его подписки, байт (тариф без лимита — inf)."""
+        async with AsyncWebshare(api_key=wst) as ws:
+            sub = await ws.subscription.get()
+            if not (gb := (await ws.plans.get(sub.plan)).bandwidth_limit):
+                return float("inf")
+            stats = await ws.stats.aggregate(timestamp__gte=sub.start_date, timestamp__lte=sub.end_date)
+            return gb * 1e9 - (stats.bandwidth_total or 0)
 
     def str(self):
+        """URL прокси; требует подгруженного proxy_user (prefetch_related / fetch_related)."""
+        pu = self.proxy_user
         # noinspection HttpUrlsUsage
-        return f"http://{self.username + ':' + self.password + '@' if self.username else ''}{self.host}:{self.port}"
+        return f"http://{pu.username}:{pu.password}@{self.host}:{self.port}"
 
 
 class Dc(TortModel):

@@ -16,7 +16,8 @@ dependencies = [
     'litestar',
     'msgspec',
     "pyjwt",
-    "xn-model"
+    "xn-model",
+    "webshare-sdk",
 ]
 
 [project.optional-dependencies]
