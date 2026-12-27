@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from aiogram.utils.web_app import WebAppUser
-from litestar.exceptions import NotFoundException
+from litestar.exceptions import NotAuthorizedException, NotFoundException
 from pyrogram.enums.client_platform import ClientPlatform
 from pyrogram.types import User as PyroUser
 from aiogram.types import User as AioUser
@@ -82,11 +82,17 @@ class User(Model):
             user_dict["blocked"] = blocked
         return user_dict
 
+    def banned(self) -> bool:
+        """Бан: не выдаём токен ни на логине, ни при продлении. Решает приложение — переопределив метод."""
+        return False
+
     @classmethod
     async def permissions(cls, self_id: str) -> tuple[bool, Role]:
-        if user := await cls.get_or_none(id=self_id):
-            return user.blocked, user.role
-        raise NotFoundException(f"Wrong Token: no User#{self_id}")
+        if not (user := await cls.get_or_none(id=self_id)):
+            raise NotFoundException(f"Wrong Token: no User#{self_id}")
+        if user.banned():
+            raise NotAuthorizedException("banned")
+        return user.blocked, user.role
 
     @classmethod
     async def tg_upsert(cls, u: PyroUser | AioUser | WebAppUser, blocked: bool = None) -> tuple["User", bool]:

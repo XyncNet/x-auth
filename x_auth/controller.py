@@ -51,6 +51,8 @@ class Auth:
 
         async def user_proc(user: WebAppUser) -> Response[XyncUser]:
             db_user, cr = await user_model.tg_upsert(user)  # on login: update user in db from tg
+            if db_user.banned():
+                raise NotAuthorizedException("banned")
             if user.allows_write_to_pm is None:
                 try:
                     await self.bot.send_chat_action(user.id, "typing")

@@ -46,7 +46,7 @@ class JWTAuthMiddleware(JWTCookieAuthenticationMiddleware):
             await super().__call__(scope, receive, send)
         except ExpiredSignature as e:
             (payload,) = e.args
-            # продлеваем всем, extras — свежие из БД; что делать с blocked (бот не пишет в ЛС), решает приложение
+            # продлеваем всем, кроме бана (permissions → 401 banned), extras — свежие из БД; что делать с blocked (бот не пишет в ЛС), решает приложение
             blocked, role = await scope["app"].state.get("user_model").permissions(int(payload["sub"]))
             now = int(datetime.now(timezone.utc).timestamp())
             ttl = payload["exp"] - payload["iat"]
