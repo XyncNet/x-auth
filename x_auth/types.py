@@ -24,4 +24,3 @@ class TgUser(Xs):
 class XyncUser(WebAppUser):
     xid: int
     pub: bytes
-    prv: bytes | None
